@@ -1,6 +1,22 @@
 # Changelog
 
-## OrganPipe 1.3.0
+## OrganPipe 2.0.0
+
+### Upgrading from 1.x
+Configuration files of samples from 1.x keep working, since the new fields are optional. The rest needs attention:
+- **Working directories**: raw results moved to `results/<sample>/<tool>/<assembler>/<run>/<assembly>/`, so samples processed with 1.x need `-rerun`, which deletes their `results/`, `resources/` and `workflow/reports/` folders. To keep the 1.x reports, copy `workflow/reports/<sample>/` elsewhere first. See [Re-running samples](README.md#re-running-samples-with-new-parameters).
+- **Images**: they are pulled once more as `<name>_<tag>.sif`. The old `<name>.sif` files can be deleted. See [Container images](README.md#container-images).
+- **Threads and memory**: custom settings per rule moved from `config/local_params.yaml` and `config/slurm_params.yaml` to `config/threads.yaml` and `config/resources.yaml`. Many rules were renamed (e.g. `run_novoplasty_pilon` and `run_getorganelle_pilon` are now `run_pilon`), and a setting under a name that matches no rule is ignored. The default SLURM memory is now 2 GB. See [Threads, memory and SLURM resources](README.md#threads-memory-and-slurm-resources).
+- **NCBI API key**: seed searches use the key in the `NCBI_API_KEY` environment variable. Without it, they still work, at up to 3 requests per second. See [NCBI API key](README.md#ncbi-api-key).
+- **Report files**: scripts that read them may need changes. The columns of `nhmmer_ncRNA.csv` and `nhmmer_intergenes.csv` changed, `summary.csv`, `pilon.csv` and `mitohifi.csv` have the new `identical_group` column, and GenBank files have new LOCUS names and DEFINITIONs (see [GenBank names](README.md#genbank-names)).
+- **Results**: the same configuration can give different assemblies and annotations than 1.x:
+  - `minquality` now trims the reads when `run_trimming` is `"Yes"`.
+  - NOVOPlasty assemblies keep bases other than A, C, G and T as `N`, instead of deleting them.
+  - Chloë annotates the assembly as it is, so its GenBank files have the same sequence and coordinates as the assembly.
+  - CPGAVAS2 finds tRNAs with tRNAscan-SE as well as ARAGORN.
+  - GenBank files of mitochondria include every coding gene annotated by MITOS2.
+  - Rotated GenBank files have the same orientation in all the assemblies of a sample.
+  - The intergenic search of chloroplasts finds many more regions.
 
 ### New Features
 - Added `read_layout: "single"` for short reads in one file per sample, with single-end reads or with the forward and reverse reads merged into one read. GetOrganelle assembles them with `-u`; NOVOPlasty needs paired reads, so it must be disabled for these samples. The field is optional and blank means `"paired"`, so existing configuration files keep working.

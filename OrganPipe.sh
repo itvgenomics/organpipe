@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-VERSION="1.3.0"
+VERSION="2.0.0"
 
 print_banner() {
 cat << EOF
