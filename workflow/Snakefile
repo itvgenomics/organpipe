@@ -24,7 +24,8 @@ wildcard_constraints:
     assembler = r"novoplasty|getorganelle|mitohifi",
     run = r"[A-Za-z0-9._:-]+",
     assembly = r"[^/]+",
-    annotator = r"mitos2|chloe|cpgavas2",
+    annotator = r"mitos2|plasnotator|chloe|cpgavas2",
+    refset = "|".join(PLASNOTATOR_REFERENCE_SETS),
     region = r"rRNA-tRNA|intergenes_filter"
 
 localrules: all, finish_run

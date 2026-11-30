@@ -1,6 +1,6 @@
 import argparse
 from Bio import SeqIO
-from Bio.SeqFeature import SeqFeature, FeatureLocation
+from Bio.SeqFeature import CompoundLocation, SeqFeature, FeatureLocation
 from naming import set_genbank_identity, warn, write_genbank
 
 # Strand of the start gene after rotation, so all assemblies of a sample have the same
@@ -70,44 +70,42 @@ def rotate_genbank(input_file, output_file, start_gene, organelle, name=None, de
     new_features = []
     seq_length = len(sequence)
 
-    def adjust_position(pos):
-        """Adjust a single position based on the new sequence start."""
-        if start_pos <= pos:
-            return (pos - start_pos) % seq_length
-        else:
-            return (pos - start_pos + seq_length) % seq_length
+    def rotate_part(part):
+        """Locations of a part in the rotated sequence, in transcription order: one, or two when the
+        part crosses the new origin (as the LSC of Plasnotator, which starts before psbA)."""
+        length = int(part.end) - int(part.start)
+        if length >= seq_length:
+            # The whole sequence, as the source feature
+            return [FeatureLocation(0, seq_length, strand=part.strand)]
+        new_start = (int(part.start) - start_pos) % seq_length
+        new_end = new_start + length
+        if new_end <= seq_length:
+            return [FeatureLocation(new_start, new_end, strand=part.strand)]
+        pieces = [
+            FeatureLocation(new_start, seq_length, strand=part.strand),
+            FeatureLocation(0, new_end - seq_length, strand=part.strand),
+        ]
+        return pieces[::-1] if part.strand == -1 else pieces
+
+    def adjacent(previous, part):
+        """Whether part continues previous without a gap, as the two parts of a feature that crossed the old origin."""
+        if part.strand != previous.strand:
+            return False
+        if part.strand == -1:
+            return part.end == previous.start
+        return part.start == previous.end
 
     def adjust_location(location):
-        """Adjust a FeatureLocation or CompoundLocation."""
-        if location.parts:
-            # It's a CompoundLocation (e.g., join())
-            new_parts = []
-            for part in location.parts:
-                new_start = adjust_position(part.start)
-                new_end = adjust_position(part.end)
-                if new_start <= new_end:
-                    new_parts.append(
-                        FeatureLocation(new_start, new_end, strand=part.strand)
-                    )
-                else:  # Handle crossing sequence boundaries
-                    new_parts.append(
-                        FeatureLocation(
-                            new_start, new_end + seq_length, strand=part.strand
-                        )
-                    )
-            return sum(
-                new_parts[1:], new_parts[0]
-            )  # Combine parts into a new CompoundLocation
-        else:
-            # It's a single FeatureLocation
-            new_start = adjust_position(location.start)
-            new_end = adjust_position(location.end)
-            if new_start <= new_end:
-                return FeatureLocation(new_start, new_end, strand=location.strand)
-            else:  # Handle crossing sequence boundaries
-                return FeatureLocation(
-                    new_start, new_end + seq_length, strand=location.strand
+        """The location of a feature (one part or a join of parts) in the rotated sequence."""
+        parts = []
+        for piece in (piece for part in location.parts for piece in rotate_part(part)):
+            if parts and adjacent(parts[-1], piece):
+                previous = parts.pop()
+                piece = FeatureLocation(
+                    min(previous.start, piece.start), max(previous.end, piece.end), strand=piece.strand
                 )
+            parts.append(piece)
+        return parts[0] if len(parts) == 1 else CompoundLocation(parts)
 
     for feature in record.features:
         new_location = adjust_location(feature.location)

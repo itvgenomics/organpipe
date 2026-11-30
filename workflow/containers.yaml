@@ -33,6 +33,7 @@ pilon: biocontainers/pilon:v1.23dfsg-1-deb_cv1
 
 # Annotation
 mitos: itvdsbioinfo/mitos:2.1.10
+plasnotator: itvdsbioinfo/plasnotator:1.0
 cpgavas2: brunomsilva/cpgavas2:latest
 chloe: itvdsbioinfo/chloe:1.0
 

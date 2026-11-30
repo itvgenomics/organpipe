@@ -14,7 +14,7 @@ import re
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 from pathlib import Path
-from config_values import chloro_annotator
+from config_values import CHLORO_ANNOTATORS, chloro_annotator
 from naming import GETORGANELLE_RUN, WARNING_PREFIX, genbank_identity, set_genbank_identity, write_genbank
 
 
@@ -793,6 +793,64 @@ def get_cpgavas2_files(logfile, config):
         shutil.copy(annotation_dir / file, destination_path / file)
 
 
+# ── Plasnotator ───────────────────────────────────────────────────────────────
+
+# Files of each Plasnotator annotation copied to workflow/reports/{sample}/files/plasnotator/; the
+# GenBank file is in genbanks/
+PLASNOTATOR_REPORT_SUFFIXES = [".gff3", ".problems.tsv"]
+
+
+def plasnotator_annotations(sample):
+    """Directories of the Plasnotator annotations of a sample: results/{sample}/plasnotator/{assembler}/{run}/{assembly}."""
+    return sorted(check.parent for check in Path(f"results/{sample}/plasnotator").glob("*/*/*/plasnotator.check"))
+
+
+def get_plasnotator_files(annotation_dir, config):
+    """Copy the GFF3 and the features to check by hand of a Plasnotator annotation."""
+    sample, assembler, seed, kmer, assembly = get_path_context(annotation_dir / "plasnotator.check", config)
+    destination_path = Path(f"workflow/reports/{sample}/files/plasnotator/{assembler}/{assembly}")
+    if destination_path.exists():
+        shutil.rmtree(destination_path)
+
+    for suffix in PLASNOTATOR_REPORT_SUFFIXES:
+        source = annotation_dir / f"{assembly}{suffix}"
+        if source.exists():
+            destination_path.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, destination_path / source.name)
+
+
+def plasnotator_problems(annotation_dir, config):
+    """The features to check by hand of a Plasnotator annotation ({assembly}.problems.tsv), or None
+    when Plasnotator could not annotate the assembly."""
+    sample, assembler, seed, kmer, assembly = get_path_context(annotation_dir / "plasnotator.check", config)
+    problems = annotation_dir / f"{assembly}.problems.tsv"
+    if not problems.exists():
+        return None
+
+    df = pd.read_csv(problems, sep="\t", dtype=str, keep_default_na=False)
+    df.insert(0, "Kmer", kmer)
+    df.insert(0, "Seed", seed)
+    df.insert(0, "Assembly", assembly)
+    df.insert(0, "Sample", sample)
+    return df
+
+
+def report_plasnotator(sample, config):
+    """Copy the files of the Plasnotator annotations and join their problems in plasnotator_problems.csv."""
+    logging.info(f"Parsing Plasnotator sample: {sample}")
+    tables = []
+    for annotation_dir in plasnotator_annotations(sample):
+        get_plasnotator_files(annotation_dir, config)
+        table = plasnotator_problems(annotation_dir, config)
+        if table is not None:
+            tables.append(table)
+
+    # An empty table means that no feature needs to be checked by hand
+    if tables:
+        combined_df = sort_rows(pd.concat(tables, ignore_index=True), ["Seed", "Kmer", "Assembly"])
+        combined_df.to_csv(f"workflow/reports/{sample}/plasnotator_problems.csv", index=False)
+
+
 # ── nhmmer ─────────────────────────────────────────────────────────────────────
 
 
@@ -872,8 +930,14 @@ def parse_mitohifi(statsfile):
 
 
 def copy_images(sample, config):
-    """Copy PNG images (depth plots, recruitment plots, OGDraw) into the reports tree."""
+    """Copy PNG images (depth plots, recruitment plots, OGDraw) into the reports tree.
+
+    The folders are written again, so that the images of an earlier run (e.g. maps that OGDRAW split
+    in two files) do not stay next to the new ones.
+    """
     logging.info(f"Getting all images from sample: {sample}")
+    for folder in ["depth", "recruitment_plot", "ogdraw"]:
+        shutil.rmtree(f"workflow/reports/{sample}/images/{folder}", ignore_errors=True)
 
     assemblers = []
     if config["samples"][sample]["run_novoplasty"].lower() == "yes":
@@ -900,11 +964,11 @@ def copy_images(sample, config):
 
 
 def chloro_annotators(sample_cfg):
-    """Chloroplast annotation tools that run on a sample (run_cpgavas2 and run_chloe).
+    """Chloroplast annotation tools that run on a sample (run_plasnotator, run_cpgavas2 and run_chloe).
 
     The files of a tool that was turned off can remain in results/ from an earlier run, and are not reported.
     """
-    return [tool for tool in ["cpgavas2", "chloe"] if chloro_annotator(sample_cfg, f"run_{tool}") == "yes"]
+    return [tool for tool in CHLORO_ANNOTATORS if chloro_annotator(sample_cfg, f"run_{tool}") == "yes"]
 
 
 def genbank_suffixes(sample_cfg):
@@ -1202,19 +1266,19 @@ def generate_summary_chloro(sample, config):
                 "Seed": seed,
                 "kmer": kmer,
                 "assembly": assembly,
-                "annotation_tool": "chloe" if "chloe" in file else "cpgavas2",
+                "annotation_tool": assembly.rsplit(".", 1)[1],
                 "transporter_count": transporter_count,
                 "ribosomal_count": ribosomal_count,
                 "coding_count": coding_count,
                 "genome_size": genome_size,
-                "identical_group": identical_groups.get(re.sub(r"\.(chloe|cpgavas2)$", "", assembly), ""),
+                "identical_group": identical_groups.get(assembly.rsplit(".", 1)[0], ""),
             })
 
     if rows:
         pd.DataFrame(rows).to_csv(f"workflow/reports/{sample}/summary.csv", index=False)
     else:
         logging.warning(
-            f"No chloe.gb or cpgavas2.gb files found for sample {sample} to generate summary."
+            f"No GenBank files of {', '.join(chloro_annotators(config['samples'][sample]))} found for sample {sample} to generate summary."
         )
 
 
@@ -1250,7 +1314,7 @@ def process_short_reads(sample, config):
             combined_df = sort_rows(combined_df, ["Seed", "kmer"])
             combined_df.to_csv(f"workflow/reports/{sample}/novoplasty.csv", index=False)
 
-    # Annotation: MITOS2, or the CPGAVAS2 tables (Chloe writes only the GenBank files)
+    # Annotation: MITOS2, or the CPGAVAS2 tables and the Plasnotator problems (Chloe writes only the GenBank files)
     if organelle == "mito" and annotation == "yes":
         logging.info(f"Parsing MITOS2 sample: {sample}")
         for root, dirs, files in os.walk(f"results/{sample}/mitos2"):
@@ -1293,6 +1357,9 @@ def process_short_reads(sample, config):
         if combined_df is not None and not combined_df.empty:
             combined_df = sort_rows(combined_df, ["Seed", "Kmer"])
             combined_df.to_csv(f"workflow/reports/{sample}/cpgavas2_problems.csv", index=False)
+
+    if organelle == "chloro" and annotation == "yes" and "plasnotator" in chloro_annotators(sample_cfg):
+        report_plasnotator(sample, config)
 
     # Pilon
     logging.info(f"Parsing PILON sample: {sample}")

@@ -35,10 +35,22 @@ run_trimming: "Yes"
 # Must be set to yes on running long reads.
 annotation: "Yes"
 
-# Chloroplasts only: choose the annotation tools used when annotation is "Yes". Options: "Yes" or "No" (blank is "Yes").
-# At least one of them must be "Yes". The plots and nhmmer use the CPGAVAS2 annotation, or the Chloe one when run_cpgavas2 is "No".
+# Chloroplasts only: choose the annotation tools used when annotation is "Yes". Options: "Yes" or "No".
+# Blank is "No" for run_plasnotator and "Yes" for run_cpgavas2 and run_chloe. At least one of them must be "Yes".
+# The plots and nhmmer use the first tool that runs, in this order: Plasnotator, CPGAVAS2, Chloe.
+run_plasnotator: "Yes"
 run_cpgavas2: "Yes"
 run_chloe: "Yes"
+
+# Reference plastomes that Plasnotator annotates from, used when run_plasnotator is "Yes". The sets are
+# downloaded once to resources/plasnotator_references/<set>/ and shared by every sample. Options:
+#   "plasnotator" (blank, recommended): 99 plastomes, one per family of land plants (13 MB).
+#   "refseq_land_plants": every land plant plastome in RefSeq (14,427 plastomes, 1.9 GB plus a 530 MB index).
+#     WARNING: it is very large and barely improves the annotation (95.7% of the genes found instead of 95.6%
+#     in the Plasnotator benchmark), and each assembly takes about 1.7 times as long. Use it only for
+#     organisms far from the usual land plants, which the default set covers poorly.
+#   The path of a directory of annotated GenBank files inside the working directory, e.g. plastomes of your group.
+plasnotator_references:
 
 # Specify whether to run nhmmer for identifying non-coding RNA (ncRNA) and intergenic regions. Options: "Yes" or "No".
 run_nhmmer: "No"

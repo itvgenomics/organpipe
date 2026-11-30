@@ -4,6 +4,8 @@ import os
 import re
 import warnings
 
+from config_values import CHLORO_ANNOTATORS
+
 SHORT_READ_SUFFIXES = (".fastq.gz", ".fasta.gz")
 LONG_READ_SUFFIXES = (".fastq.gz", ".fasta")
 
@@ -27,7 +29,7 @@ LOCUS_MAX_LENGTH = 50
 
 ORGANELLE_NAME = {"mito": "mitochondrion", "chloro": "chloroplast"}
 ASSEMBLER_NAME = {"novoplasty": "NOVOPlasty", "getorganelle": "GetOrganelle", "mitohifi": "MitoHiFi"}
-ANNOTATOR_NAME = {"mitos2": "MITOS2", "chloe": "Chloe", "cpgavas2": "CPGAVAS2"}
+ANNOTATOR_NAME = {"mitos2": "MITOS2", "plasnotator": "Plasnotator", "chloe": "Chloe", "cpgavas2": "CPGAVAS2"}
 # First gene of the rotated GenBank files (rotate_genbank.py)
 START_GENE = {"mito": "rrnS", "chloro": "psbA"}
 
@@ -65,10 +67,10 @@ def genbank_identity(sample, organelle, assembler, run, assembly=None, annotator
     NOVOPlasty:   {sample}_{seed}_k{kmer}_{status}{n}_{index}, e.g. DNA1_1-rbcL_1858743_k33_OPT1_1
     GetOrganelle: {sample}_{assembly},                         e.g. DNA1_embplant_pt_complete_1
     MitoHiFi:     {sample}_{reference}_MitoHiFi
-    The chloroplast annotation tool (_chloe, _cpgavas2) and _rot (rotated) are added at the end.
+    The chloroplast annotation tool (_plasnotator, _chloe, _cpgavas2) and _rot (rotated) are added at the end.
     """
     suffix = ""
-    if annotator in ("chloe", "cpgavas2"):
+    if annotator in CHLORO_ANNOTATORS:
         suffix += f"_{annotator}"
     if rotated:
         suffix += "_rot"

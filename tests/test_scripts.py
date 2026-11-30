@@ -253,6 +253,49 @@ class RotateGenbank(unittest.TestCase):
         rotate_genbank.rotate_genbank(self.input, self.output, "rrnS", "mito")
         self.assertEqual(SeqIO.read(self.output, "genbank").name, "contig")
 
+    def test_features_across_the_old_and_the_new_origin(self):
+        # psbA on the reverse strand at 100-120, so the record is only rotated, not flipped
+        sequence = "".join(random.Random(2).choice("ACGT") for _ in range(300))
+        features = [
+            SeqFeature(FeatureLocation(0, 300, strand=1), type="source", qualifiers={"organelle": ["plastid"]}),
+            SeqFeature(FeatureLocation(100, 120, strand=-1), type="gene", qualifiers={"gene": ["psbA"]}),
+            # Plasnotator's LSC starts before psbA: it crosses the new origin
+            SeqFeature(FeatureLocation(90, 250, strand=1), type="misc_feature", qualifiers={"note": ["LSC"]}),
+            SeqFeature(FeatureLocation(95, 105, strand=-1), type="gene", qualifiers={"gene": ["trnH"]}),
+            # Across the old origin, on each strand
+            SeqFeature(
+                FeatureLocation(280, 300, strand=1) + FeatureLocation(0, 10, strand=1),
+                type="repeat_region", qualifiers={"note": ["IRb"]},
+            ),
+            SeqFeature(
+                FeatureLocation(0, 10, strand=-1) + FeatureLocation(280, 300, strand=-1),
+                type="gene", qualifiers={"gene": ["ycf1"]},
+            ),
+        ]
+        record = SeqRecord(
+            Seq(sequence), id="x", name="x", description="",
+            annotations={"molecule_type": "DNA", "topology": "circular"}, features=features,
+        )
+        SeqIO.write(record, self.input, "genbank")
+
+        rotate_genbank.rotate_genbank(self.input, self.output, "psbA", "chloro")
+        rotated = SeqIO.read(self.output, "genbank")
+
+        self.assertEqual(str(rotated.seq), sequence[100:] + sequence[:100])
+        locations = {feature.type + feature.qualifiers.get("gene", feature.qualifiers.get("note", [""]))[0]: feature.location
+                     for feature in rotated.features}
+        self.assertEqual((int(locations["source"].start), int(locations["source"].end)), (0, 300))
+        for original in features[1:]:
+            feature = next(
+                f for f in rotated.features
+                if f.type == original.type and f.qualifiers == {k: v for k, v in original.qualifiers.items()}
+            )
+            self.assertEqual(feature.extract(rotated.seq), original.extract(record.seq), original.qualifiers)
+            self.assertTrue(all(0 <= part.start < part.end <= 300 for part in feature.location.parts))
+        # Parts that become adjacent after the rotation are joined
+        self.assertEqual(len(locations["repeat_regionIRb"].parts), 1)
+        self.assertEqual(len(locations["geneycf1"].parts), 1)
+
 
 class NcRNA(unittest.TestCase):
     def test_genes_with_the_same_product_are_kept(self):
@@ -340,6 +383,14 @@ class ReportedGenbanks(unittest.TestCase):
             ({"organelle": "chloro"}, [".cpgavas2", ".cpgavas2.rotated", ".chloe", ".chloe.rotated"]),
             ({"organelle": "chloro", "run_cpgavas2": "no", "run_chloe": "yes"}, [".chloe", ".chloe.rotated"]),
             ({"organelle": "chloro", "run_cpgavas2": "yes", "run_chloe": "no"}, [".cpgavas2", ".cpgavas2.rotated"]),
+            (
+                {"organelle": "chloro", "run_plasnotator": "yes"},
+                [".plasnotator", ".plasnotator.rotated", ".cpgavas2", ".cpgavas2.rotated", ".chloe", ".chloe.rotated"],
+            ),
+            (
+                {"organelle": "chloro", "run_plasnotator": "yes", "run_cpgavas2": "no", "run_chloe": "no"},
+                [".plasnotator", ".plasnotator.rotated"],
+            ),
         ]
         for sample_cfg, suffixes in cases:
             self.assertEqual(parse_results.genbank_suffixes(sample_cfg), suffixes, sample_cfg)
@@ -441,6 +492,21 @@ class CreateSnakemakeConfig(unittest.TestCase):
         self.write_csv({"sample": "s1", "organelle": "chloro", "run_cpgavas2": "Yes", "run_chloe": "No"})
         entry = self.create("c.csv")["s1"]
         self.assertEqual((entry["run_cpgavas2"], entry["run_chloe"]), ("yes", "no"))
+
+    def test_plasnotator_fields_are_optional(self):
+        # A blank run_plasnotator is "no", so the configs written before it do not download its references
+        self.write_yaml(sample="s1", organelle="chloro")
+        entry = self.create("c.yaml")["s1"]
+        self.assertEqual((entry["run_plasnotator"], entry["plasnotator_references"]), ("no", "plasnotator"))
+        self.write_csv({"sample": "s1", "organelle": "chloro", "run_plasnotator": "Yes", "plasnotator_references": "RefSeq_Land_Plants"})
+        entry = self.create("c.csv")["s1"]
+        self.assertEqual((entry["run_plasnotator"], entry["plasnotator_references"]), ("yes", "refseq_land_plants"))
+
+    def test_plasnotator_references_directory_is_relative_to_the_working_directory(self):
+        # The containers see the working directory at another path
+        (self.dir / "refs").mkdir()
+        self.write_yaml(sample="s1", organelle="chloro", run_plasnotator="Yes", plasnotator_references=str(self.dir / "refs/"))
+        self.assertEqual(self.create("c.yaml")["s1"]["plasnotator_references"], "refs")
 
     def test_single_kmer_as_a_number(self):
         self.write_yaml(sample="s1", kmers=33)
@@ -638,16 +704,65 @@ class CheckConfig(unittest.TestCase):
 
         chloro = {"organelle": "chloro", "annotation": "Yes"}
         cases = [
-            (chloro, None, None, 0), (chloro, "", "", 0), (chloro, "No", "Yes", 0), (chloro, "yes", "no", 0),
-            (chloro, False, True, 0), (chloro, "No", "No", 1), (chloro, "maybe", "Yes", 1), (chloro, "Yes", "N", 1),
+            (chloro, None, None, None, 0), (chloro, "", "", "", 0), (chloro, None, "No", "Yes", 0),
+            (chloro, None, "yes", "no", 0), (chloro, None, False, True, 0), (chloro, "Yes", "No", "No", 0),
+            # A blank run_plasnotator is "no"
+            (chloro, None, "No", "No", 1), (chloro, "No", "No", "No", 1),
+            (chloro, None, "maybe", "Yes", 1), (chloro, None, "Yes", "N", 1), (chloro, "Y", "Yes", "Yes", 1),
             # Without the annotation of chloroplasts the fields are not used
-            ({**chloro, "annotation": "No"}, "No", "No", 0), ({**chloro, "organelle": "mito"}, "No", "No", 0),
+            ({**chloro, "annotation": "No"}, "No", "No", "No", 0), ({**chloro, "organelle": "mito"}, "No", "No", "No", 0),
         ]
-        for config, cpgavas2, chloe, errors in cases:
-            fields = {"run_cpgavas2": cpgavas2, "run_chloe": chloe}
+        for config, plasnotator, cpgavas2, chloe, errors in cases:
+            fields = {"run_plasnotator": plasnotator, "run_cpgavas2": cpgavas2, "run_chloe": chloe}
             self.assertEqual(
                 len(check_config.check_chloro_annotators({**config, **fields})), errors, (config, fields)
             )
+
+    def test_plasnotator_references(self):
+        import check_config
+
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            # OrganPipe.sh runs check_config.py in the working directory
+            os.chdir(tmp)
+            try:
+                self.check_plasnotator_references(check_config, tmp, outside)
+            finally:
+                os.chdir(cwd)
+
+    def check_plasnotator_references(self, check_config, tmp, outside):
+        for directory in ["refs", "empty", os.path.join(outside, "refs")]:
+            os.makedirs(directory)
+        touch_files("refs", ["NC_000932.1.gb.gz", "notes.txt"])
+        touch_files(os.path.join(outside, "refs"), ["NC_000932.1.gbk"])
+
+        config = {"organelle": "chloro", "annotation": "Yes", "run_plasnotator": "Yes"}
+        cases = [
+            (None, 0), ("plasnotator", 0), ("RefSeq_Land_Plants", 0), ("refs", 0), (os.path.join(tmp, "refs"), 0),
+            ("refseq", 1), ("empty", 1), (os.path.join(outside, "refs"), 1),
+        ]
+        for references, errors in cases:
+            found = check_config.check_plasnotator_references({**config, "plasnotator_references": references})
+            self.assertEqual(len(found), errors, (references, found))
+
+        # The field is not used when Plasnotator does not run
+        for fields in [{"run_plasnotator": None}, {"organelle": "mito"}, {"annotation": "No"}]:
+            self.assertEqual(
+                check_config.check_plasnotator_references({**config, **fields, "plasnotator_references": "refseq"}), []
+            )
+
+    def test_refseq_land_plants_is_a_warning(self):
+        import check_config
+
+        config = {"sample": "s1", "organelle": "chloro", "annotation": "Yes", "run_plasnotator": "Yes"}
+        warning = check_config.plasnotator_references_warning({**config, "plasnotator_references": "refseq_land_plants"})
+        self.assertIn("barely improves", warning)
+        self.assertIsNone(check_config.plasnotator_references_warning(config))
+        self.assertIsNone(
+            check_config.plasnotator_references_warning(
+                {**config, "run_plasnotator": "No", "plasnotator_references": "refseq_land_plants"}
+            )
+        )
 
     def test_reads_path_with_single_reads(self):
         import check_config
@@ -789,6 +904,16 @@ class GenbankIdentity(unittest.TestCase):
             names.add(name)
         self.assertEqual(len(names), 2)
 
+    def test_plasnotator_name_stays_within_the_limit(self):
+        seed = "1-NADH_dehydrogenase_subunit_4L"
+        name, definition = self.identity(
+            "ITV00872_25", "chloro", "novoplasty", f"{seed}_kmer19", f"OPT_1_ITV00872_25_{seed}_19_1", "plasnotator",
+            rotated=True,
+        )
+        self.assertLessEqual(len(name), naming.LOCUS_MAX_LENGTH)
+        self.assertTrue(name.endswith("_k19_OPT1_1_plasnotator_rot"), name)
+        self.assertIn("annotated with Plasnotator, rotated to start at psbA", definition)
+
     def test_only_locus_characters(self):
         name, _ = self.identity("s1", "mito", "novoplasty", "1-a:b c_kmer21", "CA_1_s1_1-a:b c_21_1", "mitos2")
         self.assertEqual(name, "s1_1-a_b_c_k21_CA1_1")
@@ -873,6 +998,146 @@ class Cpgavas2Genbank(unittest.TestCase):
         self.assertIn(naming.WARNING_PREFIX, result.stdout)
         self.assertIn("annotated no genes", result.stdout)
         self.assertFalse(os.path.exists(self.output))
+
+
+class PlasnotatorGenbank(unittest.TestCase):
+    """Plasnotator writes <assembly>.gbk, without an organism."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.output = os.path.join(self.tmp.name, "out.gb")
+
+    def write_gbk(self, with_genes):
+        source = SeqFeature(
+            FeatureLocation(0, 40, strand=1), type="source",
+            qualifiers={"mol_type": ["genomic DNA"], "organelle": ["plastid:chloroplast"]},
+        )
+        gene = SeqFeature(FeatureLocation(0, 12, strand=-1), type="gene", qualifiers={"gene": ["psbA"]})
+        record = SeqRecord(
+            Seq("ACGT" * 10), id="CA_1_s1_seed_21_1", name="CA_1_s1_seed_21_1", description="",
+            annotations={"molecule_type": "DNA", "topology": "circular"},
+            features=[source, gene] if with_genes else [source],
+        )
+        SeqIO.write(record, os.path.join(self.tmp.name, "CA_1_s1_seed_21_1.gbk"), "genbank")
+
+    def run_plasnotator(self):
+        return run_script(
+            "chloro_gff2genbank.py", "--software", "plasnotator", "--annotation_dir", self.tmp.name,
+            "--output", self.output, "--name", "s1_seed_k21_CA1_1_plasnotator", "--definition", "s1 chloroplast",
+        )
+
+    def test_name_and_organism(self):
+        self.write_gbk(with_genes=True)
+        result = self.run_plasnotator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(naming.WARNING_PREFIX, result.stdout)
+        record = SeqIO.read(self.output, "genbank")
+        self.assertEqual((record.name, record.description), ("s1_seed_k21_CA1_1_plasnotator", "s1 chloroplast"))
+        self.assertEqual(record.annotations["organism"], "Unknown.")
+        self.assertEqual(record.annotations["topology"], "circular")
+        self.assertEqual(record.features[1].qualifiers["gene"], ["psbA"])
+
+    def test_no_annotation_writes_no_file(self):
+        # Plasnotator could not annotate the assembly (exit code 3): run_plasnotator already wrote the warning
+        result = self.run_plasnotator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(naming.WARNING_PREFIX, result.stdout)
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_source_feature_only_is_a_warning(self):
+        self.write_gbk(with_genes=False)
+        result = self.run_plasnotator()
+        self.assertIn("annotated no genes", result.stdout)
+        self.assertFalse(os.path.exists(self.output))
+
+
+class PlasnotatorReports(unittest.TestCase):
+    CONFIG = {"samples": {"s1": {
+        "organelle": "chloro", "run_plasnotator": "yes", "run_cpgavas2": "no", "run_chloe": "yes",
+        "database": "embplant_pt", "spades_kmers": "",
+    }}}
+    NOVOPLASTY = ("novoplasty", "1-rbcL_kmer33", "OPT_1_s1_1-rbcL_33_1")
+    GETORGANELLE = ("getorganelle", "all", "embplant_pt_complete_1")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        # parse_results.py reads and writes paths relative to the working directory
+        cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, cwd)
+
+    def annotation(self, assembler, run, assembly, problems=None):
+        directory = Path("results/s1/plasnotator", assembler, run, assembly)
+        directory.mkdir(parents=True)
+        (directory / "plasnotator.check").touch()
+        if problems is not None:
+            (directory / f"{assembly}.gff3").write_text("##gff-version 3\n")
+            (directory / f"{assembly}.problems.tsv").write_text("gene\ttype\tlocation\tproblem\n" + problems)
+
+    def test_problems_and_files(self):
+        self.annotation(*self.NOVOPLASTY, problems="ycf1\tCDS\t1..10\tpseudogene: no stop codon\n")
+        self.annotation(*self.GETORGANELLE, problems="")
+        # Plasnotator could not annotate this contig (exit code 3)
+        self.annotation("novoplasty", "1-rbcL_kmer33", "CTG_1_s1_1-rbcL_33_2")
+
+        parse_results.report_plasnotator("s1", self.CONFIG)
+
+        with open("workflow/reports/s1/plasnotator_problems.csv", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(
+            [(row["Assembly"], row["Seed"], row["Kmer"], row["gene"], row["problem"]) for row in rows],
+            [("OPT_1_s1_1-rbcL_33_1", "1-rbcL", "33", "ycf1", "pseudogene: no stop codon")],
+        )
+        for assembler, _, assembly in [self.NOVOPLASTY, self.GETORGANELLE]:
+            files = sorted(path.name for path in Path("workflow/reports/s1/files/plasnotator", assembler, assembly).iterdir())
+            self.assertEqual(files, [f"{assembly}.gff3", f"{assembly}.problems.tsv"])
+        self.assertFalse(Path("workflow/reports/s1/files/plasnotator/novoplasty/CTG_1_s1_1-rbcL_33_2").exists())
+
+    def test_summary_names_the_tool(self):
+        Path("workflow/reports/s1").mkdir(parents=True)
+        Path("workflow/reports/s1/pilon.csv").write_text("assembly\n")
+        genbanks = Path("workflow/reports/s1/genbanks/embplant_pt_complete_1")
+        genbanks.mkdir(parents=True)
+        record = SeqRecord(
+            Seq("ACGT" * 10), annotations={"molecule_type": "DNA", "topology": "circular"},
+            features=[SeqFeature(FeatureLocation(0, 12, strand=1), type="CDS", qualifiers={"gene": ["psbA"]})],
+        )
+        for tool in ["plasnotator", "chloe", "cpgavas2"]:
+            SeqIO.write(record, genbanks / f"embplant_pt_complete_1.{tool}.gb", "genbank")
+
+        parse_results.generate_summary_chloro("s1", self.CONFIG)
+
+        with open("workflow/reports/s1/summary.csv", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        # CPGAVAS2 did not run on this sample: its file is from an earlier run
+        self.assertEqual(sorted(row["annotation_tool"] for row in rows), ["chloe", "plasnotator"])
+        self.assertTrue(all(row["coding_count"] == "1" for row in rows))
+
+
+class CopyImages(unittest.TestCase):
+    def test_images_of_an_earlier_run_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                images = Path("results/s1/images/novoplasty/seed_kmer33/CA_1_s1_seed_33_1")
+                images.mkdir(parents=True)
+                touch_files(images, ["CA_1_s1_seed_33_1.png", "CA_1_s1_seed_33_1.depth.png", "reads.fasta"])
+                # A map that OGDRAW split in two files in an earlier run
+                old = Path("workflow/reports/s1/images/ogdraw")
+                old.mkdir(parents=True)
+                touch_files(old, ["CA_1_s1_seed_33_1-0.png", "CA_1_s1_seed_33_1-1.png"])
+
+                config = {"samples": {"s1": {"run_novoplasty": "yes", "run_getorganelle": "no"}}}
+                parse_results.copy_images("s1", config)
+
+                reports = Path("workflow/reports/s1/images")
+                self.assertEqual(sorted(path.name for path in (reports / "ogdraw").iterdir()), ["CA_1_s1_seed_33_1.png"])
+                self.assertEqual(sorted(path.name for path in (reports / "depth").iterdir()), ["CA_1_s1_seed_33_1.depth.png"])
+            finally:
+                os.chdir(cwd)
 
 
 class Cpgavas2ReportFiles(unittest.TestCase):

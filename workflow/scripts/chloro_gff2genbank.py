@@ -8,6 +8,7 @@ import logging
 import sys
 import re
 import subprocess
+from pathlib import Path
 from naming import set_genbank_identity, warn, write_genbank
 
 # Sequence ID given to table2asn. The LOCUS name is replaced afterwards, so its
@@ -25,7 +26,7 @@ def parse_arguments():
         description="Create GenBank file from the circularized mtGenome"
     )
     parser.add_argument(
-        "--software", help="Software used (chloe or cpgavas2)", required=True,
+        "--software", help="Software used (plasnotator, chloe or cpgavas2)", required=True,
     )
     parser.add_argument(
         "--annotation_dir", help="Annotation directory of the assembly", required=True,
@@ -349,7 +350,11 @@ def has_genes(record):
 
 
 def clear_template_organism(record):
-    """CPGAVAS2 copies the organism and references of its example file (Arabidopsis thaliana)."""
+    """Write the organism as unknown, as OrganPipe does not know it.
+
+    CPGAVAS2 copies the organism and references of its example file (Arabidopsis thaliana), and
+    Plasnotator writes no organism.
+    """
     record.annotations["source"] = "chloroplast Unknown"
     record.annotations["organism"] = "Unknown."
     record.annotations["taxonomy"] = ["Unclassified"]
@@ -421,6 +426,27 @@ def cpgavas2_genbank(args):
     return False
 
 
+def plasnotator_genbank(args):
+    """Write the GenBank file of a Plasnotator annotation. Returns True if it was written.
+
+    Plasnotator writes <assembly>.gbk, with the topology circular. When it could not annotate the
+    assembly (exit code 3), run_plasnotator has already written the warning with the reason.
+    """
+    genbanks = sorted(Path(args.annotation_dir).glob("*.gbk"))
+    if not genbanks:
+        logging.info(f"Plasnotator wrote no annotation in {args.annotation_dir}, so there is no GenBank file.")
+        return False
+
+    record = SeqIO.read(genbanks[0], "genbank")
+    if not has_genes(record):
+        warn(f"Plasnotator annotated no genes in {args.annotation_dir}, so there is no GenBank file.")
+        return False
+
+    clear_template_organism(record)
+    write_named_genbank(record, args.output, args.name, args.definition)
+    return True
+
+
 if __name__ == "__main__":
     args = parse_arguments()
 
@@ -442,7 +468,9 @@ if __name__ == "__main__":
 """
     )
 
-    if args.software == "chloe":
+    if args.software == "plasnotator":
+        plasnotator_genbank(args)
+    elif args.software == "chloe":
         chloe_genbank(args)
     elif args.software == "cpgavas2":
         cpgavas2_genbank(args)

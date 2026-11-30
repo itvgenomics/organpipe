@@ -139,6 +139,7 @@ NO_STEPS = {"annotation": "No", "run_images": "No", "run_nhmmer": "No"}
 MITO_RULES = {"run_bwa_index", "run_bwa_mem", "run_samtools_index", "run_pilon", "run_mitos2", "write_gb_mitos2", "rotate_genbank"}
 CPGAVAS2_RULES = {"run_cpgavas2", "write_gb_cpgavas2"}
 CHLOE_RULES = {"run_chloe", "write_gb_chloe", "extract_table2asn"}
+PLASNOTATOR_RULES = {"run_plasnotator", "write_gb_plasnotator", "download_plasnotator_references"}
 CHLORO_RULES = {"run_pilon", "rotate_genbank"} | CPGAVAS2_RULES | CHLOE_RULES
 IMAGE_RULES = {
     "get_genbank_fastas",
@@ -152,15 +153,15 @@ IMAGE_RULES = {
     "run_ogdraw",
 }
 NHMMER_RULES = {"get_ncRNA_sequences", "get_intergenes_sequences", "run_nhmmer", "index_hmmer_db"}
-ANNOTATION_RULES = {"run_mitos2", "run_cpgavas2", "run_chloe", "rotate_genbank"}
+ANNOTATION_RULES = {"run_mitos2", "run_plasnotator", "run_cpgavas2", "run_chloe", "rotate_genbank"}
 
 # name: (base config, fields to change, rules that must run, rules that must not run)
 SCENARIOS = {
     "mito_novoplasty_all_steps": (
         SHORT,
-        {**NOVOPLASTY_ONLY, **ALL_STEPS},
+        {**NOVOPLASTY_ONLY, **ALL_STEPS, "run_plasnotator": "Yes"},
         MITO_RULES | IMAGE_RULES | NHMMER_RULES,
-        {"run_cpgavas2", "run_chloe", "run_fastp", "run_getorganelle"},
+        PLASNOTATOR_RULES | {"run_cpgavas2", "run_chloe", "run_fastp", "run_getorganelle"},
     ),
     "mito_novoplasty_without_annotation": (
         SHORT,
@@ -195,21 +196,31 @@ SCENARIOS = {
     "chloro_both_assemblers_all_steps": (
         SHORT,
         {**BOTH_ASSEMBLERS, **CHLORO, **TRIMMING, **ALL_STEPS, "n_rounds": 15, "target_size": 160000, "spades_kmers": "21,55"},
-        CHLORO_RULES | IMAGE_RULES | NHMMER_RULES | {"run_fastp", "run_getorganelle", "run_novoplasty"},
-        {"run_mitos2", "write_gb_mitos2"},
+        CHLORO_RULES | PLASNOTATOR_RULES | IMAGE_RULES | NHMMER_RULES | {"run_fastp", "run_getorganelle", "run_novoplasty"},
+        {"run_mitos2", "write_gb_mitos2", "index_plasnotator_references"},
     ),
     # The plots and nhmmer read the Chloe annotation when CPGAVAS2 does not run
     "chloro_only_chloe": (
         SHORT,
-        {**NOVOPLASTY_ONLY, **CHLORO, **ALL_STEPS, "run_cpgavas2": "No"},
+        {**NOVOPLASTY_ONLY, **CHLORO, **ALL_STEPS, "run_plasnotator": "No", "run_cpgavas2": "No"},
         (CHLORO_RULES - CPGAVAS2_RULES) | IMAGE_RULES | NHMMER_RULES,
-        CPGAVAS2_RULES | {"run_mitos2", "write_gb_mitos2"},
+        CPGAVAS2_RULES | PLASNOTATOR_RULES | {"run_mitos2", "write_gb_mitos2"},
     ),
     "chloro_only_cpgavas2": (
         SHORT,
-        {**GETORGANELLE_ONLY, **CHLORO, **ALL_STEPS, "database": "embplant_pt", "run_chloe": "No"},
+        {**GETORGANELLE_ONLY, **CHLORO, **ALL_STEPS, "database": "embplant_pt", "run_plasnotator": "No", "run_chloe": "No"},
         (CHLORO_RULES - CHLOE_RULES) | IMAGE_RULES | NHMMER_RULES,
-        CHLOE_RULES | {"run_mitos2", "write_gb_mitos2"},
+        CHLOE_RULES | PLASNOTATOR_RULES | {"run_mitos2", "write_gb_mitos2"},
+    ),
+    # The plots and nhmmer read the Plasnotator annotation
+    "chloro_only_plasnotator": (
+        SHORT,
+        {
+            **GETORGANELLE_ONLY, **CHLORO, **ALL_STEPS, "database": "embplant_pt",
+            "run_plasnotator": "Yes", "run_cpgavas2": "No", "run_chloe": "No",
+        },
+        {"run_pilon", "rotate_genbank"} | PLASNOTATOR_RULES | IMAGE_RULES | NHMMER_RULES,
+        CPGAVAS2_RULES | CHLOE_RULES | {"run_mitos2", "write_gb_mitos2"},
     ),
     "long_reads_trimmed_with_nhmmer": (
         LONG,
@@ -369,10 +380,22 @@ class WorkflowScenarios(unittest.TestCase):
     def test_chloroplast_annotation_without_tools_stops_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp) / "organpipe"
-            config = self.prepare(workdir, SHORT, {**CHLORO, "run_cpgavas2": "No", "run_chloe": "No"})
+            config = self.prepare(workdir, SHORT, {**CHLORO, "run_plasnotator": "No", "run_cpgavas2": "No", "run_chloe": "No"})
             result = self.run_tool(workdir, "bash", "OrganPipe.sh", "-d", ".", "-c", str(config), "-t", "1", "-np")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("`run_cpgavas2` and `run_chloe` are both 'No'", result.stdout + result.stderr)
+            self.assertIn("`run_plasnotator`, `run_cpgavas2` and `run_chloe` are all 'No'", result.stdout + result.stderr)
+
+    def test_plasnotator_references_outside_the_working_directory_stop_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workdir = Path(tmp) / "organpipe"
+            outside = Path(tmp) / "refs"
+            outside.mkdir()
+            (outside / "NC_000932.1.gb").touch()
+            fields = {**CHLORO, "run_plasnotator": "Yes", "plasnotator_references": str(outside)}
+            config = self.prepare(workdir, SHORT, fields)
+            result = self.run_tool(workdir, "bash", "OrganPipe.sh", "-d", ".", "-c", str(config), "-t", "1", "-np")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("outside the working directory", result.stdout + result.stderr)
 
     def test_rerun_deletes_only_the_samples_of_the_new_configuration(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -434,22 +457,32 @@ class WorkflowScenarios(unittest.TestCase):
         self.assertEqual(self.peak_novoplasty_jobs("-mem", "7"), 3)
         self.assertEqual(self.peak_novoplasty_jobs("-mem", "3"), 1)
 
-    def jobs_for_contigs(self, fields):
-        """Return the jobs after the assembly step, and the assemblies, of a sample that does not circularize."""
+    def dry_run_after_assembly(self, fields, files=(), **env):
+        """Return the jobs after the assembly step, the output of the dry run that lists them, and the
+        assemblies of hs1. files are created in the working directory first."""
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp) / "organpipe"
             config = self.prepare(workdir, SHORT, {**NOVOPLASTY_ONLY, **ALL_STEPS, "kmers": "33", **fields})
+            for path in files:
+                (workdir / path).parent.mkdir(parents=True, exist_ok=True)
+                (workdir / path).touch()
             result = self.run_tool(workdir, "bash", "OrganPipe.sh", "-d", ".", "-c", str(config), "-t", "2", "-np")
             self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+            checks = result.stdout
 
             snakemake = ["snakemake", "-d", ".", "-s", "workflow/Snakefile", "--profile", "profiles/local", "--cores", "2"]
-            result = self.run_tool(workdir, *snakemake, "--until", "split_assemblies", MOCK_CONTIGS="1")
+            result = self.run_tool(workdir, *snakemake, "--until", "split_assemblies", **env)
             self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
             result = self.run_tool(workdir, *snakemake, "-n")
             self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
 
             fastas = (workdir / "results" / "hs1" / "assemblies" / "novoplasty").glob("*/*.fasta")
-            return job_counts(result.stdout), sorted(fasta.name for fasta in fastas)
+            return job_counts(result.stdout), checks + result.stdout, sorted(fasta.name for fasta in fastas)
+
+    def jobs_for_contigs(self, fields):
+        """Return the jobs after the assembly step, and the assemblies, of a sample that does not circularize."""
+        jobs, _, assemblies = self.dry_run_after_assembly(fields, MOCK_CONTIGS="1")
+        return jobs, assemblies
 
     def test_contigs_in_the_range_are_annotated_on_mitochondria(self):
         jobs, assemblies = self.jobs_for_contigs({})
@@ -460,11 +493,31 @@ class WorkflowScenarios(unittest.TestCase):
         self.assertEqual(jobs.get("run_nhmmer"), 4)
 
     def test_contigs_in_the_range_are_annotated_on_chloroplasts(self):
-        jobs, assemblies = self.jobs_for_contigs(CHLORO)
+        jobs, assemblies = self.jobs_for_contigs({**CHLORO, "run_plasnotator": "Yes"})
         self.assertEqual(len(assemblies), 2, assemblies)
-        for rule in ["run_pilon", "run_cpgavas2", "run_chloe", "write_gb_cpgavas2", "write_gb_chloe"]:
+        rules = ["run_pilon", "run_plasnotator", "run_cpgavas2", "run_chloe", "write_gb_plasnotator", "write_gb_cpgavas2", "write_gb_chloe"]
+        for rule in rules:
             self.assertEqual(jobs.get(rule), 2, rule)
-        self.assertEqual(jobs.get("rotate_genbank"), 4)
+        self.assertEqual(jobs.get("rotate_genbank"), 6)
+        # One download of the references for every run of Plasnotator
+        self.assertEqual(jobs.get("download_plasnotator_references"), 1)
+
+    def test_samples_share_a_reference_set(self):
+        fields = {**CHLORO, "sample": "hs1,hs2", "run_plasnotator": "Yes", "plasnotator_references": "refseq_land_plants"}
+        jobs, output, _ = self.dry_run_after_assembly(fields)
+        self.assertEqual(jobs.get("download_plasnotator_references"), 1)
+        self.assertEqual(jobs.get("run_plasnotator"), 2)
+        # The RefSeq release files, and the warning that the set is large
+        self.assertIn("plasnotator-references refseq_land_plants resources/plasnotator_references/refseq_land_plants --release", output)
+        self.assertIn("barely improves", output)
+
+    def test_own_reference_directory_is_indexed_once(self):
+        fields = {**CHLORO, "run_plasnotator": "Yes", "plasnotator_references": "my_plastomes"}
+        jobs, output, _ = self.dry_run_after_assembly(fields, files=["my_plastomes/NC_000932.1.gb"])
+        self.assertEqual(jobs.get("index_plasnotator_references"), 1)
+        self.assertNotIn("download_plasnotator_references", jobs)
+        self.assertIn("plasnotator --index-only -r my_plastomes", output)
+        self.assertIn("-r my_plastomes -t", output)
 
     def test_seed_without_assembly_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -522,6 +575,9 @@ class WorkflowScenarios(unittest.TestCase):
 
     def test_chloro_only_cpgavas2(self):
         self.check_scenario("chloro_only_cpgavas2")
+
+    def test_chloro_only_plasnotator(self):
+        self.check_scenario("chloro_only_plasnotator")
 
     def test_long_reads_trimmed_with_nhmmer(self):
         self.check_scenario("long_reads_trimmed_with_nhmmer")

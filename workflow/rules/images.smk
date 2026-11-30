@@ -1,5 +1,5 @@
-# The plots use the MITOS2 GenBank files of mitochondria. For chloroplasts they use the CPGAVAS2
-# ones, or the Chloe ones when run_cpgavas2 is "no".
+# The plots use the MITOS2 GenBank files of mitochondria. For chloroplasts they use those of the
+# first annotation tool that runs, in the order of CHLORO_ANNOTATORS: Plasnotator, CPGAVAS2, Chloe.
 def plot_annotator(wildcards):
     return annotators(wildcards.sample)[0]
 
@@ -208,11 +208,31 @@ rule run_ogdraw:
         dir=output_dir
     shell:
         """
+        # OGDRAW (its Perl code and ImageMagick) writes its temporary files in $TMPDIR. Snakemake sets it
+        # to a path of the host that does not exist in the container, and ImageMagick then writes them in
+        # the working directory, shared by the jobs that run at the same time: maps came out missing or
+        # split in two files (<name>-0.png and <name>-1.png). Each job has its own directory instead.
+        export TMPDIR=$(mktemp -d /tmp/ogdraw.XXXXXX)
+        trap 'rm -rf "$TMPDIR"' EXIT
+
         for gb_file in {params.genbanks}; do
             if [ -f "$gb_file" ]; then
                 sed -i {params.definition} "$gb_file"
                 base_name=$(basename "$gb_file" .gb)
-                drawgenemap --infile "$gb_file" --format png --outfile {params.dir}/"$base_name".png --tidy --useconfig {params.ogdraw_config} >> {log} 2>&1
+                map={params.dir}/"$base_name".png
+                # Maps of an earlier run, whole or split
+                rm -f "$map" {params.dir}/"$base_name"-[0-9]*.png
+                # OGDRAW draws many genes as thin lines when the file has exon and intron features, as
+                # Plasnotator writes: it draws a copy without them
+                drawn={params.dir}/"$base_name".ogdraw.gb
+                awk '/^[^ ]/ {{skip = 0}} /^     [^ ]/ {{skip = ($1 == "exon" || $1 == "intron")}} !skip' "$gb_file" > "$drawn"
+                drawgenemap --infile "$drawn" --format png --outfile "$map" --tidy --useconfig {params.ogdraw_config} >> {log} 2>&1
+                rm "$drawn"
+                # OGDRAW ends without an error when it cannot draw the map
+                if [ ! -s "$map" ]; then
+                    echo "OrganPipe WARNING: OGDRAW could not draw the map of $base_name. See {log}." >> {log}
+                fi
+                rm -f {params.dir}/"$base_name"-[0-9]*.png
             fi
         done
         touch {output}

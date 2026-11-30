@@ -90,7 +90,7 @@ For short reads you can run NOVOPlasty, GetOrganelle or both. The main steps aft
 |:-----|:------|:-------------|
 | Trimming | fastp (adapters and low-quality bases, short reads), cutadapt (long reads) | `run_trimming: "Yes"` |
 | Error correction | bwa-mem2, samtools, Pilon | Short reads, always |
-| Annotation | MITOS2 (mito), CPGAVAS2 and Chloë (chloro) | `annotation: "Yes"`; for chloroplasts, `run_cpgavas2` and `run_chloe` choose the tools |
+| Annotation | MITOS2 (mito); Plasnotator, CPGAVAS2 and Chloë (chloro) | `annotation: "Yes"`; for chloroplasts, `run_plasnotator`, `run_cpgavas2` and `run_chloe` choose the tools |
 | Images | OGDRAW maps, read recruitment and depth plots | `run_images: "Yes"` (short reads only) |
 | ncRNA / intergenic search | HMMER `nhmmscan` (`-nhmmer_db`, default Rfam) | `run_nhmmer: "Yes"` |
 | Reports | `parse_results.py` | Always, as soon as each sample finishes |
@@ -134,12 +134,31 @@ For short reads, each of these fields must be set to `Yes` or `No`. At least one
 |:------|:--------|:------------|:------------|
 | `run_trimming` | `"Yes"` | Trim adapters and low-quality bases: fastp for short reads, cutadapt (with `pacbio_adapters`) for long reads. Only `.fastq.gz` files can be trimmed. | Required (short reads) |
 | `annotation` | `"Yes"` | Annotate the assemblies. Ignored for long reads: MitoHiFi annotates its assembly by itself. | Required |
-| `run_cpgavas2` | `"Yes"` | Chloroplasts with `annotation: "Yes"`: annotate with CPGAVAS2. The plots and HMMER use its annotation, or the Chloë one when it is `No`. Blank means `"Yes"`, and configs without this field keep working. Ignored for mitochondria. | Optional |
-| `run_chloe` | `"Yes"` | Chloroplasts with `annotation: "Yes"`: annotate with Chloë. Blank means `"Yes"`. At least one of `run_cpgavas2` and `run_chloe` must be `Yes`; set `annotation: "No"` to skip the annotation. Ignored for mitochondria. | Optional |
+| `run_plasnotator` | `"Yes"` | Chloroplasts with `annotation: "Yes"`: annotate with [Plasnotator](https://github.com/itvgenomics/plasnotator), from the reference plastomes of `plasnotator_references`. When it runs, the plots and HMMER use its annotation. Blank means `"No"`, so configs without this field keep their tools. Ignored for mitochondria. | Optional |
+| `run_cpgavas2` | `"Yes"` | Chloroplasts with `annotation: "Yes"`: annotate with CPGAVAS2. The plots and HMMER use its annotation when Plasnotator does not run. Blank means `"Yes"`, and configs without this field keep working. Ignored for mitochondria. | Optional |
+| `run_chloe` | `"Yes"` | Chloroplasts with `annotation: "Yes"`: annotate with Chloë. The plots and HMMER use its annotation when neither Plasnotator nor CPGAVAS2 runs. Blank means `"Yes"`. At least one of `run_plasnotator`, `run_cpgavas2` and `run_chloe` must be `Yes`; set `annotation: "No"` to skip the annotation. Ignored for mitochondria. | Optional |
+| `plasnotator_references` | | Reference plastomes of Plasnotator (`run_plasnotator: "Yes"`): `"plasnotator"` (blank, recommended), `"refseq_land_plants"`, or the path of a directory of annotated GenBank files inside the working directory. ⚠️ `refseq_land_plants` is very large and barely improves the annotation; use it only for organisms far from the usual land plants. See [Plasnotator reference plastomes](#plasnotator-reference-plastomes). | Optional |
 | `run_nhmmer` | `"No"` | Search ncRNA and intergenic regions with HMMER. On chloroplasts assembled with NOVOPlasty, only the first assembly (`CA_1` or `OPT_1`) is searched, not the contigs. **Note:** this can slow down the pipeline. | Required (short reads), optional (long reads) |
 | `run_images` | `"No"` | Generate OGDRAW maps, read recruitment and depth plots. Not supported for long reads. **Note:** this can slow down the pipeline. | Required (short reads) |
 | `run_novoplasty` | `"Yes"` | Assemble with NOVOPlasty. Can be combined with `run_getorganelle`. | Required (short reads) |
 | `run_getorganelle` | `"No"` | Assemble with GetOrganelle. Can be combined with `run_novoplasty`. | Required (short reads) |
+
+### Plasnotator reference plastomes
+
+Plasnotator annotates each assembly from the closest annotated plastomes of a reference set. `plasnotator_references` chooses the set of each sample:
+
+| Value | Plastomes | Size | Use |
+|:------|----------:|-----:|:----|
+| `"plasnotator"` (blank) | 99, one per family of land plants | 13 MB | The default, recommended for most plants. |
+| `"refseq_land_plants"` | 14,427, every land plant plastome in RefSeq | 1.9 GB, plus a 530 MB index | Only for organisms far from the usual land plants, which the default set covers poorly. |
+| A directory | Your own GenBank files (`.gb`, `.gbk`, `.gbff` or `.genbank`, gzipped or not) | | E.g. plastomes of your group. It must be inside the working directory, as the containers see only that directory. |
+
+> ⚠️ `refseq_land_plants` is very large and barely improves the annotation: in the Plasnotator benchmark it found 95.7% of the genes, against 95.6% with the default set, and each assembly took about 1.7 times as long. `OrganPipe.sh` prints a warning when a sample uses it.
+
+- The sets are downloaded from NCBI once, to `resources/plasnotator_references/<set>/`, and shared by every sample and run. The accession lists come with the Plasnotator image, so a new image tag in `workflow/containers.yaml` updates the set on the next run.
+- After the download, the set is indexed once (`plasnotator --index-only`), and so is a directory of your own, so the runs of Plasnotator in parallel do not each build the index.
+- NCBI no longer returns some accessions: up to 5% of a set can be missing, and they are listed in `resources/plasnotator_references/<set>/missing.txt` and in `warnings.txt`. If more are missing, the download stops; run OrganPipe again to resume it.
+- Set `NCBI_API_KEY` (see [NCBI API key](#ncbi-api-key)) to download faster. `refseq_land_plants` is read from the RefSeq release files instead.
 
 ### Trimming
 
@@ -249,16 +268,16 @@ bash OrganPipe.sh -d . -t 4 -c test_data/config.csv
 
 | Sample | What it tests |
 |:-------|:--------------|
-| `hs1` | The whole mitochondrial chain with NOVOPlasty: FASTA seed, `reference`, two k-mers (which give identical assemblies), annotation, images and HMMER. |
+| `hs1` | The whole mitochondrial chain with both assemblers: NOVOPlasty with a FASTA seed, `reference` and two k-mers (which give identical assemblies), GetOrganelle with its optional fields blank, then annotation, images and HMMER. |
 | `hs2` | fastp with an adapters file and quality trimming, the NCBI seed search and `annotation: "No"`. |
-| `hs3` | A GenBank seed (`feature: "rRNA"`, two seeds) and fastp detecting the adapters. |
-| `hs4` | GetOrganelle on a mitochondrion, with the optional fields blank. |
-| `SRR1328237` | The whole chloroplast chain with NOVOPlasty and GetOrganelle, both annotation tools, and `extra_flags`. |
-| `chloeonly` | Chloroplast annotated only by Chloë (`run_cpgavas2: "No"`), with NOVOPlasty: the plots and HMMER use the Chloë annotation. |
-| `cpgavas2only` | Chloroplast annotated only by CPGAVAS2 (`run_chloe: "No"`), with GetOrganelle. |
+| `hs3` | A GenBank seed (`feature: "rRNA"`, two seeds), fastp detecting the adapters, and `annotation: "No"`. |
+| `hs4` | Single-end reads (`read_layout: "single"`, `hs4.fastq.gz`): fastp, GetOrganelle `-u`, annotation and images. |
+| `SRR1328237` | The whole chloroplast chain with NOVOPlasty and the three annotation tools: the plots and HMMER use the Plasnotator annotation, and OGDRAW draws the three. |
+| `chloeonly` | Chloroplast annotated only by Chloë (`run_plasnotator` and `run_cpgavas2` set to `"No"`), with GetOrganelle and its optional fields blank: HMMER uses the Chloë annotation. |
+| `cpgavas2only` | A configuration written before Plasnotator (`run_plasnotator` and `run_cpgavas2` blank, so CPGAVAS2 runs and Plasnotator does not), with every GetOrganelle option and `extra_flags`: HMMER uses the CPGAVAS2 annotation. |
 | `hifi` | Long reads: cutadapt, MitoHiFi and HMMER. |
 
-It needs internet access for the NCBI searches and the image downloads. As a reference, the first run with `-t 8` took about 46 minutes, including about 18 minutes to download the images, and used up to 45 GB of disk at its peak; about 12 GB remained at the end, images included. With the images already downloaded and the `chloeonly` and `cpgavas2only` samples, a run with `-t 8 -mem 8` took about 42 minutes. When it finishes, each test sample has its own folder in `workflow/reports/`. Other test configurations are available in `test_data/` (single sample, two samples, `sample: all` and long reads).
+It needs internet access for the NCBI searches, the Plasnotator references and the image downloads. As a reference, with the images already downloaded, a run with `-t 8 -mem 8` took about 30 minutes and used up to 31 GB of disk at its peak, as each container is unpacked while its job runs; about 2.5 GB remained at the end. The first run also downloads the images (about 9 GB, which took about 18 minutes in an earlier test). When it finishes, each test sample has its own folder in `workflow/reports/`. Other test configurations are available in `test_data/` (single sample, two samples, `sample: all` and long reads).
 
 ### Automated tests
 
@@ -317,7 +336,7 @@ Before each run, `OrganPipe.sh` pulls the missing images into `resources/sif_dir
 
 To update a tool, change its tag. On the next run the new image is pulled, and Snakemake re-runs the finished jobs that used the old image and every job that depends on them. The old `.sif` file is kept; delete it when no run needs it.
 
-Without internet access, `OrganPipe.sh` stops and prints the `singularity pull` commands to run on another machine. Copy the resulting files to the paths shown. A failed pull of `cpgavas2` only stops the jobs that use it (chloroplast annotation), not the whole run.
+Without internet access, `OrganPipe.sh` stops and prints the `singularity pull` commands to run on another machine. Copy the resulting files to the paths shown. A failed pull of `cpgavas2` or `plasnotator` only stops the jobs that use it (chloroplast annotation), not the whole run.
 
 ### NCBI API key
 
@@ -346,7 +365,7 @@ Each `workflow/reports/<sample>/` folder contains the subfolders below. Only the
 | `fastas/` | All assembly FASTA files. |
 | `genbanks/` | GenBank files of the annotated assemblies. |
 | `genes/` | Genes extracted from each assembly (per seed/k-mer). |
-| `files/` | Files to help with manual curation. For chloroplasts, `files/cpgavas2/<assembler>/<assembly>/<job id>.html` is the CPGAVAS2 report, with only the files it links to (annotation, genome map, gene sequences, tRNAs, problems found and repeats); the complete CPGAVAS2 output stays in `results/`. |
+| `files/` | Files to help with manual curation. For chloroplasts, `files/plasnotator/<assembler>/<assembly>/` has the Plasnotator annotation in GFF3, with the evidence of each gene, and `<assembly>.problems.tsv`, the features to check by hand. `files/cpgavas2/<assembler>/<assembly>/<job id>.html` is the CPGAVAS2 report, with only the files it links to (annotation, genome map, gene sequences, tRNAs, problems found and repeats); the complete CPGAVAS2 output stays in `results/`. |
 | `novoplasty/` | NOVOPlasty results (short reads). |
 | `pilon/` | Pilon error-correction results (short reads). |
 | `mitos2/` | MITOS2 annotation results (mitochondria). |
@@ -371,6 +390,7 @@ Each `workflow/reports/<sample>/` folder contains the subfolders below. Only the
 | `cpgavas2_gene_composition.csv` | Gene composition summary (chloroplast). |
 | `cpgavas2_intron_exon.csv` | Intron–exon structure (chloroplast). |
 | `cpgavas2_problems.csv` | Annotation issues reported by CPGAVAS2 (chloroplast). |
+| `plasnotator_problems.csv` | The features to check by hand in every Plasnotator annotation, one problem per line: pseudogenes, genes that few references agree on, unusual lengths or identity, and genes that the closest references have and the assembly lacks (chloroplast). An empty table means that there is nothing to check. |
 
 ### Identical assemblies
 
@@ -378,7 +398,7 @@ Different seeds and k-mers often produce the same genome. The `identical_group` 
 
 ### Rotated GenBank files
 
-`<assembly>.rotated.gb` starts at `rrnS`, on the forward strand (mitochondria), and `<assembly>.cpgavas2.rotated.gb` and `<assembly>.chloe.rotated.gb` start at `psbA`, on the reverse strand (chloroplast). All the assemblies of a sample then have the same start and orientation, which makes them easier to compare. An assembly without the gene has no rotated file, and it is listed in `warnings.txt`.
+`<assembly>.rotated.gb` starts at `rrnS`, on the forward strand (mitochondria), and `<assembly>.plasnotator.rotated.gb`, `<assembly>.cpgavas2.rotated.gb` and `<assembly>.chloe.rotated.gb` start at `psbA`, on the reverse strand (chloroplast). All the assemblies of a sample then have the same start and orientation, which makes them easier to compare. An assembly without the gene has no rotated file, and it is listed in `warnings.txt`.
 
 ### Assembly names
 
@@ -419,7 +439,7 @@ Tools like Geneious show the LOCUS name of a GenBank file as the name of the seq
 | GetOrganelle | `{sample}_{assembly}` | `ITV00872_25_animal_mt_complete_1` |
 | MitoHiFi | `{sample}_{reference}_MitoHiFi` | `hifi1_PQ540662.1_MitoHiFi` |
 
-- Chloroplast names end with the annotation tool (`_chloe` or `_cpgavas2`), and the names of rotated files with `_rot`.
+- Chloroplast names end with the annotation tool (`_plasnotator`, `_chloe` or `_cpgavas2`), and the names of rotated files with `_rot`.
 - Only letters, digits, `_`, `.` and `-` are kept; other characters become `_`.
 - Names have up to 50 characters. Above that, the end of the seed name is cut, keeping its number, so names stay unique. The full seed name is in the DEFINITION.
 
@@ -479,6 +499,12 @@ Snakemake does not re-run jobs whose outputs already exist. Use `-rerun` (read t
 **A sample finished without some results.**
 Check `workflow/reports/<sample>/warnings.txt`, which lists the problems that did not stop the run.
 
+**Plasnotator did not annotate an assembly ("Plasnotator did not annotate ...").**
+Plasnotator only annotates sequences of 10 kb or more, with less than 1% of bases other than A, C, G and T, that are similar to its reference plastomes. Short contigs are left out, with this warning in `warnings.txt`, and the other assemblies are annotated. If a complete plastome is left out because no reference is similar to it, use `plasnotator_references: "refseq_land_plants"` or a directory of plastomes of its group.
+
+**The download of the Plasnotator references failed.**
+Run OrganPipe again: the plastomes already downloaded are kept, and the download resumes. Its log is in `logs/plasnotator_references/`.
+
 **Finished jobs run again, or the times in the benchmark report look wrong (WSL).**
 Snakemake compares file times, so a clock that jumps can make an output look older than its input. This can happen in WSL when the Windows clock is off: sync it in the Windows date and time settings.
 
@@ -512,6 +538,7 @@ We encourage users to also cite the tools used in the pipeline:
 - **Pilon**: Walker, B. J., Abeel, T., Shea, T., et al. (2014). Pilon: an integrated tool for comprehensive microbial variant detection and genome assembly improvement. *PLoS One*, 9(11), e112963. https://doi.org/10.1371/journal.pone.0112963
 - **CPGAVAS2**: Shi, L., Chen, H., Jiang, M., Wang, L., Wu, X., Huang, L., & Liu, C. (2019). CPGAVAS2, an integrated plastome sequence annotator and analyzer. *Nucleic Acids Research*, 47(W1), W65–W73. https://doi.org/10.1093/nar/gkz345
 - **Chloë**: https://github.com/ian-small/Chloe.jl
+- **Plasnotator**: https://github.com/itvgenomics/plasnotator (not published yet; it runs miniprot, BLAST+, ARAGORN and tRNAscan-SE)
 - **OGDRAW**: Greiner, S., Lehwark, P., & Bock, R. (2019). OrganellarGenomeDRAW (OGDRAW) version 1.3.1: expanded toolkit for the graphical visualization of organellar genomes. *Nucleic Acids Research*, 47(W1), W59–W64. https://doi.org/10.1093/nar/gkz238
 
 ## License

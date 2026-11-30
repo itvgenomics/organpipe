@@ -26,6 +26,46 @@ rule run_mitos2:
             > {output.mitos_log} 2>> {log}
         """
 
+rule run_plasnotator:
+    input:
+        fasta = "results/{sample}/pilon/{assembler}/{run}/{assembly}/{assembly}.fasta",
+        references = plasnotator_references_ready
+    output:
+        "results/{sample}/plasnotator/{assembler}/{run}/{assembly}/plasnotator.check"
+    log:
+        "logs/{sample}/plasnotator/{assembler}/{run}/{assembly}_run_plasnotator.log"
+    benchmark:
+        "benchmarks/{sample}/plasnotator/{assembler}/{run}/{assembly}_run_plasnotator.benchmark"
+    singularity:
+        sif("plasnotator")
+    params:
+        dir=output_dir,
+        references=lambda wildcards: plasnotator_references(wildcards.sample)
+    shell:
+        """
+        # Without --standardize: it would turn the two SSC orientations of NOVOPlasty into the same
+        # sequence, and rotate_genbank already turns the GenBank files to start at psbA
+        rm -rf {params.dir} && mkdir -p {params.dir}
+        status=0
+        plasnotator -i {input.fasta} -o {params.dir} -r {params.references} -t {threads} >> {log} 2>&1 || status=$?
+
+        # Exit code 3: the sequence cannot be annotated as a plastome (shorter than 10 kb, 1% or more
+        # ambiguous bases, or not similar to any reference), as with short contigs. The other errors stop the job.
+        if [ $status -eq 3 ]; then
+            reason=$(grep ' ERROR ' {log} | tail -n 1 | sed 's/^.* ERROR //' || true)
+            echo "OrganPipe WARNING: Plasnotator did not annotate {wildcards.assembly}, so it has no Plasnotator GenBank file: $reason" >> {log}
+        elif [ $status -ne 0 ]; then
+            exit $status
+        fi
+        if [ -f {params.references}/missing.txt ]; then
+            echo "OrganPipe WARNING: $(wc -l < {params.references}/missing.txt) reference plastomes of {params.references} could not be downloaded (listed in {params.references}/missing.txt), so Plasnotator annotated without them." >> {log}
+        fi
+
+        # The intermediate files of each step
+        rm -rf {params.dir}/work
+        touch {output}
+        """
+
 rule run_cpgavas2:
     input:
         "results/{sample}/pilon/{assembler}/{run}/{assembly}/{assembly}.fasta"

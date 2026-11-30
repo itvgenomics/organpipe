@@ -73,6 +73,7 @@ DIR_TO_STAGE = {
     "mitohifi": "assembly",
     "pilon": "error_correction",
     "mitos2": "annotation",
+    "plasnotator": "annotation",
     "cpgavas2": "annotation",
     "chloe": "annotation",
     "genbanks": "genbank",

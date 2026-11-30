@@ -5,7 +5,10 @@ import pandas as pd
 import re
 import logging
 import sys
-from config_values import CHLORO_ANNOTATOR_FIELDS, as_text, chloro_annotator, read_layout
+from config_values import (
+    CHLORO_ANNOTATOR_DEFAULTS, CHLORO_ANNOTATOR_FIELDS, PLASNOTATOR_REFERENCE_SETS, as_text, chloro_annotator,
+    plasnotator_references, read_layout,
+)
 from naming import find_long_reads, find_short_reads, find_single_reads, mate_marker
 
 # Samples must match the `sample` wildcard in workflow/Snakefile.
@@ -449,30 +452,94 @@ def check_yes_no_fields(config):
     return errors
 
 
+def annotates_chloroplasts(config):
+    return (
+        get_text(config, "organelle").lower() == "chloro"
+        and get_text(config, "annotation").lower() == "yes"
+    )
+
+
 def check_chloro_annotators(config):
-    """run_cpgavas2 and run_chloe choose the annotation tools of chloroplasts. Both run when the fields are blank."""
+    """run_plasnotator, run_cpgavas2 and run_chloe choose the annotation tools of chloroplasts.
+
+    When blank, run_plasnotator is "no" and the others are "yes" (CHLORO_ANNOTATOR_DEFAULTS).
+    """
     errors = []
 
     for field in CHLORO_ANNOTATOR_FIELDS:
         if chloro_annotator(config, field) not in {"yes", "no"}:
             errors.append(
                 f"Invalid value for `{field}`: '{config.get(field)}'. "
-                "Accepted values are: 'yes', 'no' or empty (yes)."
+                f"Accepted values are: 'yes', 'no' or empty ({CHLORO_ANNOTATOR_DEFAULTS[field]})."
             )
 
-    annotates_chloroplasts = (
-        get_text(config, "organelle").lower() == "chloro"
-        and get_text(config, "annotation").lower() == "yes"
-    )
-    if not errors and annotates_chloroplasts and all(
+    if not errors and annotates_chloroplasts(config) and all(
         chloro_annotator(config, field) == "no" for field in CHLORO_ANNOTATOR_FIELDS
     ):
         errors.append(
-            "`annotation` is 'Yes', but `run_cpgavas2` and `run_chloe` are both 'No'. "
+            "`annotation` is 'Yes', but `run_plasnotator`, `run_cpgavas2` and `run_chloe` are all 'No'. "
             "Set one of them to 'Yes', or set `annotation` to 'No' to skip the annotation."
         )
 
     return errors
+
+
+# Files that Plasnotator reads as reference plastomes, gzipped or not
+GENBANK_EXTENSIONS = (".gb", ".gbk", ".gbff", ".genbank")
+
+
+def runs_plasnotator(config):
+    return annotates_chloroplasts(config) and chloro_annotator(config, "run_plasnotator") == "yes"
+
+
+def check_plasnotator_references(config):
+    """plasnotator_references is a set that comes with Plasnotator, or a directory of GenBank files.
+
+    The rules run Plasnotator in a container that only sees the working directory (the current
+    directory, as OrganPipe.sh runs this script there), so the directory must be inside it.
+    """
+    errors = []
+    references = plasnotator_references(config)
+
+    if not runs_plasnotator(config) or references in PLASNOTATOR_REFERENCE_SETS:
+        return errors
+
+    accepted = f"Accepted values are: {', '.join(repr(name) for name in PLASNOTATOR_REFERENCE_SETS)}, empty ({PLASNOTATOR_REFERENCE_SETS[0]})"
+    if not os.path.isdir(references):
+        errors.append(
+            f"`plasnotator_references` is '{references}', which is neither a reference set nor a directory. "
+            f"{accepted} or the path of a directory of GenBank files inside the working directory."
+        )
+        return errors
+
+    workdir = os.path.realpath(os.getcwd())
+    if not os.path.realpath(references).startswith(workdir + os.sep):
+        errors.append(
+            f"`plasnotator_references` is '{references}', which is outside the working directory ({workdir}). "
+            "Plasnotator runs in a container that only sees the working directory: move or copy the GenBank files into it."
+        )
+    elif not any(
+        name.lower().removesuffix(".gz").endswith(GENBANK_EXTENSIONS) for name in os.listdir(references)
+    ):
+        errors.append(
+            f"`plasnotator_references` is '{references}', but this directory has no GenBank files "
+            f"({', '.join(GENBANK_EXTENSIONS)}, gzipped or not)."
+        )
+
+    return errors
+
+
+def plasnotator_references_warning(config):
+    """Warning for the large refseq_land_plants set, or None."""
+    if runs_plasnotator(config) and plasnotator_references(config) == "refseq_land_plants":
+        return (
+            f"`plasnotator_references` is 'refseq_land_plants' for {config.get('sample')}: 14,427 plastomes, "
+            "a 1.9 GB download and a 530 MB index, and each assembly takes about 1.7 times as long. It barely "
+            "improves the annotation (95.7% of the genes found instead of 95.6% with the default set in the "
+            "Plasnotator benchmark). Use it only for organisms far from the usual land plants, which the default "
+            "set 'plasnotator' covers poorly."
+        )
+    return None
 
 
 def check_adapters_file(config):
@@ -811,9 +878,21 @@ def main():
         annotator_errors = check_chloro_annotators(config)
 
         if annotator_errors:
-            logging.info("\n Problem with `run_cpgavas2` or `run_chloe` field:")
+            logging.info("\n Problem with `run_plasnotator`, `run_cpgavas2` or `run_chloe` field:")
             for msg in annotator_errors:
                 raise ValueError(f" - {msg}")
+
+        references_errors = check_plasnotator_references(config)
+
+        if references_errors:
+            logging.info("\n Problem with `plasnotator_references` field:")
+            for msg in references_errors:
+                raise ValueError(f" - {msg}")
+
+        references_warning = plasnotator_references_warning(config)
+
+        if references_warning:
+            logging.warning(references_warning)
 
         adapters_errors = check_adapters_file(config)
 

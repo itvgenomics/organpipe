@@ -3,6 +3,7 @@ import sys
 import yaml
 
 sys.path.insert(0, os.path.join(workflow.basedir, "scripts"))
+from config_values import CHLORO_ANNOTATORS, PLASNOTATOR_REFERENCE_SETS
 from naming import (
     GETORGANELLE_RUN, START_GENE, find_long_reads, find_short_reads, find_single_reads, genbank_identity, sif_name,
 )
@@ -18,7 +19,10 @@ MITOHIFI_ASSEMBLY = "final_mitogenome"
 NHMMER_REGIONS = ["rRNA-tRNA", "intergenes_filter"]
 
 # Suffix of the GenBank files of each annotation tool.
-ANNOTATOR_SUFFIX = {"mitos2": "", "chloe": ".chloe", "cpgavas2": ".cpgavas2"}
+ANNOTATOR_SUFFIX = {"mitos2": "", "plasnotator": ".plasnotator", "chloe": ".chloe", "cpgavas2": ".cpgavas2"}
+
+# Reference sets of Plasnotator downloaded by OrganPipe: resources/plasnotator_references/<set>/
+PLASNOTATOR_REFERENCES_DIR = "resources/plasnotator_references"
 
 def sif(name):
     """Path of an image in workflow/containers.yaml."""
@@ -48,13 +52,46 @@ def output_dir(wildcards, output):
     return os.path.dirname(output[0])
 
 def annotators(sample):
-    """Annotation tools of a sample: MITOS2 for mitochondria, and those of run_cpgavas2 and run_chloe for chloroplasts.
+    """Annotation tools of a sample: MITOS2 for mitochondria, and those of run_plasnotator, run_cpgavas2 and
+    run_chloe for chloroplasts.
 
-    The first one annotates the sequences of the plots and of the nhmmer search: CPGAVAS2 when it runs.
+    The first one annotates the sequences of the plots and of the nhmmer search: Plasnotator, CPGAVAS2 or
+    Chloe, the first of them that runs.
     """
     if config["samples"][sample]["organelle"] == "mito":
         return ["mitos2"]
-    return [annotator for annotator in ["cpgavas2", "chloe"] if is_yes(sample, f"run_{annotator}")]
+    return [annotator for annotator in CHLORO_ANNOTATORS if is_yes(sample, f"run_{annotator}")]
+
+def plasnotator_reference_value(sample):
+    """plasnotator_references of a sample: a set of PLASNOTATOR_REFERENCE_SETS or a directory of the user."""
+    return config["samples"][sample].get("plasnotator_references") or PLASNOTATOR_REFERENCE_SETS[0]
+
+def plasnotator_references(sample):
+    """Directory of the reference plastomes that Plasnotator reads for a sample."""
+    references = plasnotator_reference_value(sample)
+    if references in PLASNOTATOR_REFERENCE_SETS:
+        return f"{PLASNOTATOR_REFERENCES_DIR}/{references}"
+    return references
+
+def custom_references_name(directory):
+    """Name of a directory of reference plastomes of the user in the files of index_plasnotator_references."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", directory).strip("_")
+
+def custom_references(wildcards):
+    """Directory of the user indexed by index_plasnotator_references, from the name in its output."""
+    for sample in SAMPLES:
+        directory = plasnotator_references(sample)
+        if custom_references_name(directory) == wildcards.name:
+            return directory
+    raise ValueError(f"No sample has the directory of reference plastomes {wildcards.name}")
+
+def plasnotator_references_ready(wildcards):
+    """Input of run_plasnotator: its references downloaded and indexed, so that the runs in parallel do not
+    each build the index."""
+    references = plasnotator_reference_value(wildcards.sample)
+    if references in PLASNOTATOR_REFERENCE_SETS:
+        return f"{PLASNOTATOR_REFERENCES_DIR}/{references}/ready.check"
+    return f"{PLASNOTATOR_REFERENCES_DIR}/indexed/{custom_references_name(references)}.check"
 
 def genbank_path(wildcards, annotator, rotated=False):
     suffix = ANNOTATOR_SUFFIX[annotator] + (".rotated" if rotated else "")

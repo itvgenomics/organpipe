@@ -26,6 +26,9 @@ set-threads:
   run_bwa_mem:          4
   run_pilon:            2
 
+  # Annotation (Plasnotator with 4 threads takes a third of the time of 1)
+  run_plasnotator:      4
+
   # Images (BLAST and read mapping for the plots)
   run_blastn:           4
   run_bwa_mem_rotated:  4

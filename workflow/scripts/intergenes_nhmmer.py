@@ -14,7 +14,7 @@ def parse_arguments():
         "--mitos_dir", help="MITOS2 output directory of the assembly", nargs="?"
     )
     parser.add_argument(
-        "--genbank", help="GenBank file of the assembly (CPGAVAS2 or MitoHiFi)", nargs="?"
+        "--genbank", help="GenBank file of the assembly (a chloroplast annotation tool or MitoHiFi)", nargs="?"
     )
     parser.add_argument(
         "--output_dir", help="Directory for intergenes_filter.fasta", required=True

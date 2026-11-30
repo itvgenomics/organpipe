@@ -18,6 +18,25 @@ rule write_gb_mitos2:
         touch {output}
         """
 
+rule write_gb_plasnotator:
+    input:
+        "results/{sample}/plasnotator/{assembler}/{run}/{assembly}/plasnotator.check"
+    output:
+        "results/{sample}/genbanks/{assembler}/{run}/{assembly}.plasnotator.genbank.check"
+    log:
+        "logs/{sample}/genbanks/{assembler}/{run}/{assembly}_write_gb_plasnotator.log"
+    params:
+        genbank=lambda wildcards: genbank_path(wildcards, "plasnotator"),
+        annotation_dir=lambda wildcards, input: os.path.dirname(input[0]),
+        identity=genbank_name("plasnotator")
+    shell:
+        """
+        python workflow/scripts/chloro_gff2genbank.py --software plasnotator \
+            --annotation_dir {params.annotation_dir} --output {params.genbank} \
+            --name {params.identity[name]:q} --definition {params.identity[definition]:q} >> {log} 2>&1 && \
+        touch {output}
+        """
+
 rule write_gb_chloe:
     input:
         check = "results/{sample}/chloe/{assembler}/{run}/{assembly}/chloe.check",

@@ -32,8 +32,9 @@ set-resources:
   run_bwa_mem:            {mem_mb: 10000}
   run_pilon:              {mem_mb: 80000}
 
-  # Annotation (MITOS2, CPGAVAS2, Chloë)
+  # Annotation (MITOS2, Plasnotator, CPGAVAS2, Chloë)
   run_mitos2:             {mem_mb: 8000}
+  run_plasnotator:        {mem_mb: 8000}
   run_cpgavas2:           {mem_mb: 8000}
   run_chloe:              {mem_mb: 8000}
 

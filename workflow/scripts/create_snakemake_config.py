@@ -10,7 +10,9 @@ import sys
 import get_seeds
 import download_seeds
 import download_references
-from config_values import CHLORO_ANNOTATOR_FIELDS, as_text, chloro_annotator, read_layout
+from config_values import (
+    CHLORO_ANNOTATOR_FIELDS, PLASNOTATOR_REFERENCE_SETS, as_text, chloro_annotator, plasnotator_references, read_layout,
+)
 from naming import SHORT_READ_SUFFIXES, LONG_READ_SUFFIXES, mate_marker, read_stem
 
 # Fields written in lowercase, so the rules can compare them directly.
@@ -266,6 +268,15 @@ def split_list(value):
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def plasnotator_reference_dir(row):
+    """A reference set of Plasnotator, or the directory of the user relative to the working directory
+    (the current one): the containers see the working directory at another path."""
+    references = plasnotator_references(row)
+    if references in PLASNOTATOR_REFERENCE_SETS:
+        return references
+    return os.path.relpath(os.path.realpath(references))
+
+
 def sample_config(row):
     """Build the Snakemake config entry of one sample, preparing its seeds on the way."""
     sample = row["sample"]
@@ -279,6 +290,7 @@ def sample_config(row):
     entry.update({field: row[field] for field in TEXT_FIELDS})
     entry["read_layout"] = read_layout(row)
     entry.update({field: chloro_annotator(row, field) for field in CHLORO_ANNOTATOR_FIELDS})
+    entry["plasnotator_references"] = plasnotator_reference_dir(row)
 
     entry["kmers"] = split_list(row["kmers"])
 

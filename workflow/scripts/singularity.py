@@ -16,8 +16,9 @@ logging.basicConfig(
 )
 
 # Images that do not stop the run when they cannot be pulled, because only some
-# configurations use them. cpgavas2 is only used for chloroplast annotation.
-OPTIONAL_IMAGES = {"cpgavas2"}
+# configurations use them. cpgavas2 and plasnotator are only used for chloroplast
+# annotation, and plasnotator only with run_plasnotator: "Yes".
+OPTIONAL_IMAGES = {"cpgavas2", "plasnotator"}
 
 
 def pull_command(image, output_file):

@@ -15,8 +15,10 @@ sequencing_type: "Short"
 ##################################
 run_trimming: "No"
 annotation: "Yes"
+run_plasnotator: "Yes"
 run_cpgavas2: "Yes"
 run_chloe: "Yes"
+plasnotator_references: ""
 run_nhmmer: "No"
 run_images: "No"
 

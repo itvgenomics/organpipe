@@ -119,6 +119,57 @@ rule check_reference:
         fi
         """
 
+# A reference set of Plasnotator (plasnotator_references), downloaded once and shared by every sample.
+# plasnotator-references takes the accession list of the set from the image, downloads the plastomes
+# that are not in the directory yet, and deletes those that a new version of the list left out.
+# --index-only then indexes the set before the runs of Plasnotator, so they do not each build the index.
+rule download_plasnotator_references:
+    output:
+        f"{PLASNOTATOR_REFERENCES_DIR}/{{refset}}/ready.check"
+    log:
+        "logs/plasnotator_references/{refset}_download_plasnotator_references.log"
+    singularity:
+        sif("plasnotator")
+    params:
+        dir=output_dir,
+        # The RefSeq release files, instead of about 290 requests to NCBI E-utilities
+        release=lambda wildcards: "--release" if wildcards.refset == "refseq_land_plants" else ""
+    shell:
+        """
+        status=0
+        plasnotator-references {wildcards.refset} {params.dir} {params.release} >> {log} 2>&1 || status=$?
+        if [ $status -ne 0 ]; then
+            # NCBI no longer returns some accessions: up to 5% of the set can be missing
+            missing=0
+            if [ -f {params.dir}/missing.txt ]; then
+                missing=$(wc -l < {params.dir}/missing.txt)
+            fi
+            downloaded=$(find {params.dir} -maxdepth 1 -name '*.gb.gz' | wc -l)
+            if [ $missing -eq 0 ] || [ $((missing * 20)) -gt $((missing + downloaded)) ]; then
+                echo "ERROR: the reference plastomes of {wildcards.refset} could not be downloaded ($missing of $((missing + downloaded)) missing). Run OrganPipe again to resume the download." >> {log}
+                exit 1
+            fi
+        fi
+        plasnotator --index-only -r {params.dir} >> {log} 2>&1
+        touch {output}
+        """
+
+# A directory of reference plastomes of the user (plasnotator_references), indexed once before the runs of Plasnotator.
+rule index_plasnotator_references:
+    output:
+        f"{PLASNOTATOR_REFERENCES_DIR}/indexed/{{name}}.check"
+    log:
+        "logs/plasnotator_references/{name}_index_plasnotator_references.log"
+    singularity:
+        sif("plasnotator")
+    params:
+        dir=custom_references
+    shell:
+        """
+        plasnotator --index-only -r {params.dir} >> {log} 2>&1
+        touch {output}
+        """
+
 rule download_getorganelle_db:
     output:
         "resources/getorganelle_db/getorganelle_db.check"
