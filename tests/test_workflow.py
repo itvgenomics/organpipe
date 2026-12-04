@@ -193,6 +193,13 @@ SCENARIOS = {
         {"run_fastp", "check_adapters", "run_pilon"},
         set(),
     ),
+    # Blank adapters and reference need no file in test_data/, which a real installation may lack
+    "mito_trimming_without_adapters_and_reference": (
+        SHORT,
+        {**NOVOPLASTY_ONLY, **TRIMMING, "adapters": None, "reference": None},
+        {"run_fastp", "check_adapters", "check_reference", "run_novoplasty", "run_pilon"},
+        set(),
+    ),
     "chloro_both_assemblers_all_steps": (
         SHORT,
         {**BOTH_ASSEMBLERS, **CHLORO, **TRIMMING, **ALL_STEPS, "n_rounds": 15, "target_size": 160000, "spades_kmers": "21,55"},
@@ -305,11 +312,14 @@ class WorkflowScenarios(unittest.TestCase):
     def run_tool(self, workdir, *command, **env):
         return subprocess.run(command, cwd=workdir, env={**self.env, **env}, capture_output=True, text=True)
 
-    def check_scenario(self, name):
+    def check_scenario(self, name, without=()):
+        """Run a scenario; `without` lists project files to delete from the working directory first."""
         base, fields, expected, unexpected = SCENARIOS[name]
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp) / "organpipe"
             config = self.prepare(workdir, base, fields)
+            for path in without:
+                (workdir / path).unlink()
             short_reads = yaml.safe_load(config.read_text())["sequencing_type"].lower() == "short"
 
             result = self.run_tool(workdir, "bash", "OrganPipe.sh", "-d", ".", "-c", str(config), "-t", "2", "-np")
@@ -566,6 +576,12 @@ class WorkflowScenarios(unittest.TestCase):
 
     def test_mito_trimming_with_adapters(self):
         self.check_scenario("mito_trimming_with_adapters")
+
+    def test_mito_trimming_without_adapters_and_reference(self):
+        self.check_scenario(
+            "mito_trimming_without_adapters_and_reference",
+            without=["test_data/adapters.fasta", "test_data/reference.fasta"],
+        )
 
     def test_chloro_both_assemblers_all_steps(self):
         self.check_scenario("chloro_both_assemblers_all_steps")

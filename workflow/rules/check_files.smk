@@ -58,14 +58,15 @@ rule check_fasta_longreads:
         fi
         """
 
+# A blank `adapters` needs no file: the rule writes an empty one, which fastp is not given.
 rule check_adapters:
     input:
-        lambda wildcards: config["samples"][wildcards.sample]["adapters"] or "test_data/adapters.fasta"
+        lambda wildcards: config["samples"][wildcards.sample]["adapters"] or []
     output:
         "resources/{sample}/adapters.fasta"
     shell:
         """
-        if [ -f {input} ]; then
+        if [ -f "{input}" ]; then
             cp {input} {output}
         else
             touch {output}
@@ -105,14 +106,15 @@ rule index_hmmer_db:
         hmmpress {input}
         """
 
+# A blank `reference` needs no file: the rule writes an empty one, which NOVOPlasty is not given.
 rule check_reference:
     input:
-        lambda wildcards: config["samples"][wildcards.sample]["reference"] or "test_data/reference.fasta"
+        lambda wildcards: config["samples"][wildcards.sample]["reference"] or []
     output:
         "resources/{sample}/reference.fasta"
     shell:
         """
-        if [ -f {input} ]; then
+        if [ -f "{input}" ]; then
             cp {input} {output}
         else
             touch {output}
